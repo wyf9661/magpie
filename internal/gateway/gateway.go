@@ -6783,7 +6783,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		sessionKind, sessionWindow := sessionLimitReason(sessionStatus, hw.errBody())
 		sessionPasses := sessionKind != "" && rulesOf(c.p).passes(sessionStatus)
-		if sessionKind != "" && sessionID != "" && !sessionPasses && !hw.passing && !hw.refused {
+		if sessionKind != "" && sessionID != "" && !sessionPasses && !hw.passing && !hw.refused && !inCompaction(r.Context()) {
 			s.sessionBlocks.mark(sessionID, c, sessionKind, sessionWindow)
 		}
 		if hw.code() > 0 && hw.code() < 400 && !hw.refused {
@@ -7391,7 +7391,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				}
 			}
 		}
-		if sessionKind != "" && !sessionPasses && !hw.passing && !hw.refused {
+		if sessionKind != "" && !sessionPasses && !hw.passing && !hw.refused && !inCompaction(r.Context()) {
 			// A session ceiling is deterministic for this conversation: do
 			// not retry the same provider, and let another member answer if
 			// one remains. The block is session-local, not a provider rest.
