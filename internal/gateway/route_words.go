@@ -12,6 +12,7 @@ var failWords = map[string]string{
 	"foreign": "another account sealed its reasoning", "floor": "gives no reply that short", "sight": "refused an image",
 	"toolimages": "refused an image in a tool's output", "update": "refused a change of effort", "room": "no room left for the reply",
 	"verify": "the account has to be verified with its vendor", "prompt": "refused the agent's system prompt", "loop": "the reply went round in a loop",
+	"session": "this conversation is at the provider's session limit",
 }
 
 // leftWords are why one was left out (leftWhy) in words.
