@@ -166,7 +166,7 @@ func TestCORSKeyThroughTheServer(t *testing.T) {
 		if w.Code != want || w.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
 			t.Errorf("key %q: %d %v %s", key, w.Code, w.Header(), w.Body)
 		}
-		if key != "" && (w.Header().Get(SessionHeader) != "browser-chat" || w.Header().Get("Access-Control-Expose-Headers") != SessionHeader) {
+		if key != "" && (w.Header().Get(SessionHeader) != "browser-chat" || !containsHeader(w.Header().Values("Access-Control-Expose-Headers"), sessionRequiredHeader, sessionReasonHeader, sessionWindowHeader)) {
 			t.Error("browser client cannot read the session its conversation is recorded under")
 		}
 	}
@@ -535,6 +535,21 @@ func TestLocalhostSubdomainNeedsAKey(t *testing.T) {
 // without a gateway key is refused 401. An extension not listed is
 // answered as before — no CORS headers, so only one that holds host
 // permissions (and doesn't enforce CORS) reads anything.
+func containsHeader(values []string, required ...string) bool {
+	have := map[string]bool{}
+	for _, value := range values {
+		for _, name := range strings.Split(value, ",") {
+			have[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
+	for _, name := range required {
+		if !have[strings.ToLower(name)] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestCORSExtensionOrigin(t *testing.T) {
 	fresh(t)
 	var hits atomic.Int64

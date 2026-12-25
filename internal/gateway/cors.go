@@ -81,6 +81,9 @@ func corsGuard(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Add("Access-Control-Expose-Headers", SessionHeader)
+		h.Add("Access-Control-Expose-Headers", sessionRequiredHeader)
+		h.Add("Access-Control-Expose-Headers", sessionReasonHeader)
+		h.Add("Access-Control-Expose-Headers", sessionWindowHeader)
 		h.Add("Vary", "Origin")
 		if corsPreflight(r) {
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")

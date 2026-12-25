@@ -674,6 +674,9 @@ const (
 	// failOverflow: the conversation is too long for the member's model
 	// (#700) — another member, with room for it, is asked, and nobody rests
 	failOverflow = "overflow"
+	// failSession: the provider's current conversation cannot accept another
+	// turn. The route is failed over and held only for this client session.
+	failSession = "session"
 	// failRoom: the window held the prompt but not the reply asked for
 	// with it — the same one is asked again for the reply the window has
 	// left, and nobody rests — or the reply asked for had no room for more

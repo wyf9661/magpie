@@ -748,6 +748,12 @@ type Server struct {
 	// channel for now" made (markNoChannel); a mark with none is kept
 	// while magpie runs
 	unfitUntil map[string]time.Time
+	// sessionBlocks are provider/account holds learned from an explicit
+	// upstream "start a new session" refusal. They never affect another
+	// client session and expire after an idle day.
+	sessionBlocks       sessionRouteBlocks
+	sessionSweepNanos   atomic.Int64
+	sessionSweepChecked atomic.Int64
 	// effortsTaken is the reasoning levels each provider's model was said
 	// to take by a refusal of another (effort_clamp.go)
 	effortsTaken map[string][]string
@@ -5080,6 +5086,28 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// grown conversation is refused again, and the member that answered
 	// is asked first (#3453)
 	cands, pl = behindOverflow(stuck, cands, pl, len(body))
+	// A provider can end one conversation permanently before its ordinary
+	// model window is full (Pirten's 100-turn and near-250K notices). Filter
+	// those candidates only for this client session; never mutate the group.
+	sessionID := sessionOf(r.Header)
+	s.maybeSweepOldSessionBlocks()
+	cands, pl, sessionBlocked, sessionBlock := s.filterSessionRoutes(sessionID, cands, pl)
+	strictLeft = s.filterSessionList(sessionID, strictLeft)
+	small, smallW = s.filterSessionWeighted(sessionID, small, smallW)
+	if len(cands) == 0 && len(strictLeft) > 0 && aff.Why != "strict" {
+		cands, strictLeft = append(slices.Clip(cands), strictLeft...), nil
+	}
+	if sessionBlocked > 0 && len(cands) == 0 {
+		call.Status, call.Error = http.StatusBadRequest, sessionRequiredMessage(sessionBlock.reason, sessionBlock.window)
+		w.Header().Set(sessionRequiredHeader, "true")
+		w.Header().Set(sessionReasonHeader, sessionBlock.reason)
+		if sessionBlock.window > 0 {
+			w.Header().Set(sessionWindowHeader, strconv.Itoa(sessionBlock.window))
+		}
+		writeError(w, from, call.Status, call.Error)
+		turnedAway()
+		return
+	}
 	// requests that came together go to as many keys or accounts as are
 	// alike for them, each counted where it goes until it ends (#5242);
 	// one kept, pinned, sealed to its account, or a new conversation
@@ -5183,7 +5211,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// and those accounts
 	var writerFailed *Try
 	var poolRefusers []string
-	var other *Try                          // the first failure that wasn't an allowance run out
+	var other *Try                  // the first failure that wasn't an allowance run out
+	var sessionFailureReason string // a session ceiling seen before a later candidate failed
+	sessionFailureWindow := 0
 	var resort *Try                         // the failure that had the members roomy left out asked after all
 	var forbade []forbidden                 // the plain 403s and 5xx rested so far (forbiddenAlike)
 	sameRefusal := false                    // the last try's 5xx was a mate's word for word: the request's
@@ -6747,6 +6777,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			break
 		}
 		hw.settle()
+		sessionStatus := hw.code()
+		if sessionStatus < 400 {
+			sessionStatus = hw.failure
+		}
+		sessionKind, sessionWindow := sessionLimitReason(sessionStatus, hw.errBody())
+		sessionPasses := sessionKind != "" && rulesOf(c.p).passes(sessionStatus)
+		if sessionKind != "" && sessionID != "" && !sessionPasses && !hw.passing && !hw.refused {
+			s.sessionBlocks.mark(sessionID, c, sessionKind, sessionWindow)
+		}
 		if hw.code() > 0 && hw.code() < 400 && !hw.refused {
 			heardReasoning(r, agent, call.Kind, from, c, call.To, call.Usage, hw.saidHeader(reasoningIncludedHeader))
 		}
@@ -7351,6 +7390,48 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					continue
 				}
 			}
+		}
+		if sessionKind != "" && !sessionPasses && !hw.passing && !hw.refused {
+			// A session ceiling is deterministic for this conversation: do
+			// not retry the same provider, and let another member answer if
+			// one remains. The block is session-local, not a provider rest.
+			if sessionFailureReason == "" {
+				sessionFailureReason, sessionFailureWindow = sessionKind, sessionWindow
+			}
+			if sessionID != "" {
+				remaining := s.filterSessionList(sessionID, cands[i+1:])
+				cands = append(slices.Clip(cands[:i+1]), remaining...)
+				strictLeft = s.filterSessionList(sessionID, strictLeft)
+				small, smallW = s.filterSessionWeighted(sessionID, small, smallW)
+				last = i == len(cands)-1
+			}
+			if other == nil {
+				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			try.Fail = failSession
+			if !last {
+				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+				skipped = append(skipped, c.label()+": "+call.Error)
+				continue
+			}
+			if len(strictLeft) > 0 && mode != provider.AffinityStrict {
+				cands, strictLeft = append(slices.Clip(cands), strictLeft...), nil
+				last = false
+				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+				skipped = append(skipped, c.label()+": "+call.Error)
+				continue
+			}
+			call.Status = http.StatusBadRequest
+			call.Error = c.p.Name + ": " + sessionRequiredMessage(sessionKind, sessionWindow)
+			w.Header().Set(sessionRequiredHeader, "true")
+			w.Header().Set(sessionReasonHeader, sessionKind)
+			if sessionWindow > 0 {
+				w.Header().Set(sessionWindowHeader, strconv.Itoa(sessionWindow))
+			}
+			try.Status, try.Error = call.Status, call.Error
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			failTo(w, kept, from, call.Status, call.Error)
+			break
 		}
 		if hw.failed() && hw.refused && hw.xai.refused() {
 			// xAI refused what was asked, and its code doesn't say whether
@@ -8472,11 +8553,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// (Discord, waroy)
 			try.Fail, try.Earlier = f, true
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
-			// and its row says that one's kind too: a 529 overload told
-			// beside the last account's usage_limit_reached read as the
-			// overload being the quota (蛋仔 on Discord)
-			call.Status, call.Error, call.Usage.ErrType = other.Status, other.Error, other.errType
-			s.trace.update(tr, func(t *Route) { t.Fail = toldFail(other) })
+			if sessionFailureReason != "" {
+				call.Status, call.Error, call.Usage.ErrType = http.StatusBadRequest, sessionRequiredMessage(sessionFailureReason, sessionFailureWindow), ""
+				w.Header().Set(sessionRequiredHeader, "true")
+				w.Header().Set(sessionReasonHeader, sessionFailureReason)
+				if sessionFailureWindow > 0 {
+					w.Header().Set(sessionWindowHeader, strconv.Itoa(sessionFailureWindow))
+				}
+			} else {
+				// and its row says that one's kind too: a 529 overload told
+				// beside the last account's usage_limit_reached read as the
+				// overload being the quota (蛋仔 on Discord)
+				call.Status, call.Error, call.Usage.ErrType = other.Status, other.Error, other.errType
+				s.trace.update(tr, func(t *Route) { t.Fail = toldFail(other) })
+			}
 			failTo(w, kept, from, call.Status, call.Error)
 			break
 		} else if outgrew {
