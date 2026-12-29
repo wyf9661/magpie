@@ -25,6 +25,7 @@ func TestPluginTurnHoldConsumesOnlyBoundedPluginSuccessHints(t *testing.T) {
 		want  int
 	}{
 		{name: "native provider", p: provider.Provider{ID: "native"}, code: 200, value: "2"},
+		{name: "redirect response", p: p, code: 302, value: "2"},
 		{name: "error response", p: p, code: 503, value: "2"},
 		{name: "out of range", p: p, code: 200, value: "99"},
 		{name: "invalid", p: p, code: 200, value: "two"},

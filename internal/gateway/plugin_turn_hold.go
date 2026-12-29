@@ -34,7 +34,7 @@ func pluginTurnHold(p provider.Provider, res *http.Response) int {
 	}
 	raw := strings.TrimSpace(res.Header.Get(provider.TurnHoldHeader))
 	res.Header.Del(provider.TurnHoldHeader)
-	if !p.IsPlugin() || raw == "" || res.StatusCode >= 400 {
+	if !p.IsPlugin() || raw == "" || res.StatusCode < 200 || res.StatusCode >= 300 {
 		return 0
 	}
 	n, err := strconv.Atoi(raw)
