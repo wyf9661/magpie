@@ -535,12 +535,15 @@ func TestRoutingHealthLong499ReleasesAffinityAndSignalsSlow(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
+	}
+	if g, _, ok := provider.FindGroup("group/auto-g"); !ok || g.ID != "auto-g" {
+		t.Fatalf("auto group lookup failed")
 	}
 	s := New()
 	gw := healthServer(t, s)
-	body := `{"model":"group/g","stream":false,"messages":[{"role":"user","content":"hi"}]}`
+	body := `{"model":"group/auto-g","stream":false,"messages":[{"role":"user","content":"hi"}]}`
 	if code, out, _ := healthAsk(t, gw, "sess-long", body); code != 200 || !strings.Contains(out, `"a"`) {
 		t.Fatalf("prime: %d %s", code, out)
 	}
