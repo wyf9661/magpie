@@ -8953,7 +8953,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// Commit a plugin hold only after the try has actually passed its
 			// response boundary. Headers alone are not enough: a stream may
 			// later fail, or the caller may cancel before completion.
-			if *pluginHold > 0 && hw.passing && hw.failure == 0 && r.Context().Err() == nil {
+			if *pluginHold > 0 && hw.passing && hw.failure == 0 && !hw.errored && call.Error == "" && r.Context().Err() == nil {
 				c.holdTurns = *pluginHold
 			}
 			servedCandidate(&c, call.Usage.Input+call.Usage.Output+call.Usage.CacheRead+call.Usage.CacheWrite)

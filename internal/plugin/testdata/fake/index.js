@@ -395,7 +395,11 @@ export const FakePlugin = async ({ client, magpie }) => ({
         // $FAKE_H2: the request goes on node:http2 to that origin, as
         // Cursor's plugin runs its chats
         if (process.env.FAKE_H2) return h2(process.env.FAKE_H2, new URL(url).pathname)
-        return fetch(url, { ...init, headers: h })
+        const response = await fetch(url, { ...init, headers: h })
+        if (!process.env.FAKE_TURN_HOLD) return response
+        const headers = new Headers(response.headers)
+        headers.set("X-Magpie-Turn-Hold", process.env.FAKE_TURN_HOLD)
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
       },
     }
     },
