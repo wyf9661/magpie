@@ -208,7 +208,10 @@ type stick struct {
 	// member. It is decremented only when a new user turn is answered, so
 	// tool loops do not consume the site's minimum-turn guarantee.
 	turnHold int
-	at       time.Time
+	// turnHoldGranted says this member has already received the configured
+	// hold in this contiguous run. A repeated plugin hint cannot extend it.
+	turnHoldGranted bool
+	at              time.Time
 	// turnFor is how long before at the turn it answered began: the user's
 	// change of who goes first made since then, while the turn ran, waits
 	// for the next one (placed). 0 from a file written before it was kept
@@ -406,14 +409,15 @@ func flushSticksAt(path string) {
 
 // savedStick is a stick as the file has it.
 type savedStick struct {
-	Rest      string    `json:"rest"`
-	Who       string    `json:"who"`
-	Model     string    `json:"model,omitempty"`
-	Effort    string    `json:"effort,omitempty"`
-	Turn      int       `json:"turn,omitempty"`
-	TurnHold  int       `json:"turnHold,omitempty"`
-	At        time.Time `json:"at"`
-	CacheRead int       `json:"cacheRead,omitempty"`
+	Rest            string    `json:"rest"`
+	Who             string    `json:"who"`
+	Model           string    `json:"model,omitempty"`
+	Effort          string    `json:"effort,omitempty"`
+	Turn            int       `json:"turn,omitempty"`
+	TurnHold        int       `json:"turnHold,omitempty"`
+	TurnHoldGranted bool      `json:"turnHoldGranted,omitempty"`
+	At              time.Time `json:"at"`
+	CacheRead       int       `json:"cacheRead,omitempty"`
 	// CacheWrite is absent from a file written before it was kept, and
 	// reads as 0: such a stick is judged by what was read, as it was then
 	CacheWrite int `json:"cacheWrite,omitempty"`
@@ -473,7 +477,7 @@ func stickOf(key string) (stick, bool) {
 		if st, ok := sticks.m[k]; ok && !st.at.Before(v.At) {
 			continue
 		}
-		sticks.m[k] = stick{rest: v.Rest, who: v.Who, model: v.Model, effort: v.Effort, turn: v.Turn, turnHold: v.TurnHold, at: v.At, cacheRead: v.CacheRead, cacheWrite: v.CacheWrite,
+		sticks.m[k] = stick{rest: v.Rest, who: v.Who, model: v.Model, effort: v.Effort, turn: v.Turn, turnHold: v.TurnHold, turnHoldGranted: v.TurnHoldGranted, at: v.At, cacheRead: v.CacheRead, cacheWrite: v.CacheWrite,
 			hour: hourCache{tokens: v.CacheHour, at: v.CacheHourAt}, stoodIn: v.StoodIn, pin: v.Pin, probed: v.Probed, turnFor: v.TurnFor, summed: v.Summed, moved: v.Moved, mixed: v.Moved}
 	}
 	// read before the trim: the file's may be the oldest of them all, and
@@ -636,6 +640,9 @@ func appendSavedStick(b []byte, st *stick) ([]byte, error) {
 	if st.turnHold != 0 {
 		b = append(b, `,"turnHold":`...)
 		b = strconv.AppendInt(b, int64(st.turnHold), 10)
+	}
+	if st.turnHoldGranted {
+		b = append(b, `,"turnHoldGranted":true`...)
 	}
 	b = append(b, `,"at":`...)
 	if b, err = appendJSONTime(b, st.at); err != nil {
@@ -1418,7 +1425,7 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 		a.Why = "compaction"
 	case mode == provider.AffinitySession:
 		a.Why = "session"
-	case mode == provider.AffinityTurn && !a.Within && st.turnHold > 0 && a.Turn > st.turn:
+	case mode == provider.AffinityTurn && !a.Within && st.turnHoldGranted && st.turnHold > 0 && a.Turn > st.turn:
 		// A plugin may request a bounded member hold (for example, a site
 		// that requires two valid user turns). Unlike Session affinity this
 		// expires after the recorded number of future turns.
@@ -2001,22 +2008,22 @@ func answeredStanding(key string, c *candidate, turn int, u Usage, stoodIn, with
 		}
 	}
 	hour = hour.after(u, now)
-	turnHold := 0
+	turnHold, holdGranted := 0, false
 	if c.holdTurns > 0 {
 		if had && st.who == c.who() && st.model == c.model {
 			switch {
 			case within || turn <= st.turn:
-				turnHold = st.turnHold
-			case st.turnHold > 0:
-				turnHold = st.turnHold - 1
+				turnHold, holdGranted = st.turnHold, st.turnHoldGranted
+			case st.turnHoldGranted:
+				turnHold, holdGranted = max(st.turnHold-1, 0), true
 			default:
-				turnHold = c.holdTurns - 1
+				turnHold, holdGranted = c.holdTurns, true
 			}
 		} else {
-			turnHold = c.holdTurns - 1
+			turnHold, holdGranted = c.holdTurns, true
 		}
 	}
-	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, turnHold: turnHold, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed,
+	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, turnHold: turnHold, turnHoldGranted: holdGranted, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed,
 		moved: had && (st.moved || !c.sameVendor(st.who, st.model)), mixed: had && st.mixed}, now)
 	delete(sticks.opening, key)
 	sticks.Unlock()

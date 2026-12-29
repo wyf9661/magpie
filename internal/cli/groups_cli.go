@@ -640,7 +640,9 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 			g.Affinity, err = parseStays(v)
 		case "hold-turns", "turn-holds", "member-turns":
 			if strings.TrimSpace(v) == "" {
-				g.TurnHolds = nil
+				// A non-nil empty map is the explicit clear marker; nil means
+				// "caller omitted this field" and SaveGroup preserves the old map.
+				g.TurnHolds = map[string]int{}
 			}
 			for _, item := range splitIDs(v, func(item string) bool {
 				at := strings.LastIndex(item, "=")

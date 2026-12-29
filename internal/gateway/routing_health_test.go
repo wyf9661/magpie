@@ -980,13 +980,14 @@ func TestRoutingHealthMemberTurnHoldExpires(t *testing.T) {
 		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}`,
 		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"}]}`,
 	}
+	turns = append(turns, `{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"},{"role":"assistant","content":"c"},{"role":"user","content":"four"}]}`)
 	for i, body := range turns {
 		if code, out, _ := healthAsk(t, gw, "member-hold", body); code != 200 || out == "" {
 			t.Fatalf("turn %d: %d %s", i+1, code, out)
 		}
 	}
-	if a.Load() != 2 || b.Load() != 1 {
-		t.Fatalf("member hold did not expire after the second user turn: pa=%d pb=%d", a.Load(), b.Load())
+	if a.Load() != 3 || b.Load() != 1 {
+		t.Fatalf("member hold did not expire after the configured future turns: pa=%d pb=%d", a.Load(), b.Load())
 	}
 }
 

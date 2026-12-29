@@ -126,6 +126,18 @@ func TestApplyGroupPairs(t *testing.T) {
 	if strings.Join(g.Members, " ") != "b/x b/y" {
 		t.Fatalf("members: %v", g.Members)
 	}
+	if err := applyGroupPairs(&g, []string{"hold-turns=b/y=2,b/x=1"}, resolve, false); err != nil {
+		t.Fatal(err)
+	}
+	if g.TurnHolds["b/y"] != 2 || g.TurnHolds["b/x"] != 1 {
+		t.Fatalf("turn holds: %#v", g.TurnHolds)
+	}
+	if err := applyGroupPairs(&g, []string{"hold-turns="}, resolve, false); err != nil {
+		t.Fatal(err)
+	}
+	if g.TurnHolds == nil || len(g.TurnHolds) != 0 {
+		t.Fatalf("empty hold-turns must be explicit clear marker: %#v", g.TurnHolds)
+	}
 	if err := applyGroupPairs(&g, []string{"models-=x"}, resolve, false); err != nil || strings.Join(g.Members, " ") != "b/y" {
 		t.Fatalf("drop by bare id: %v %v", err, g.Members)
 	}
