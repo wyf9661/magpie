@@ -186,11 +186,27 @@ func subscriptionID(id string) bool {
 // IsPlugin is whether the provider is a plugin's.
 func (p *Provider) IsPlugin() bool { return p.Account != nil && p.Account.plugin != nil }
 
+// PluginListFailed reports a confirmed plugin model-list failure. An empty
+// model list alone is not enough: the host can still route through a plugin
+// transport while a list is being refreshed.
+func (p *Provider) PluginListFailed() bool {
+	return p.IsPlugin() && (p.Account.plugin.FellBack || p.Account.plugin.ListError != "")
+}
+
 // PluginForTest is the provider id served by the plugin's provider
 // pluginID, for a test to build a candidate of.
 func PluginForTest(id, pluginID string) Provider {
 	pp := plugin.Provider{ID: pluginID}
 	return Provider{ID: id, Account: &Account{Agent: "plugin", User: id, plugin: &pp}}
+}
+
+// PluginForTestWithListFailure is PluginForTest with an explicit listing
+// failure, for endpointless routing tests.
+func PluginForTestWithListFailure(id, pluginID, listError string, fellBack bool) Provider {
+	p := PluginForTest(id, pluginID)
+	p.Account.plugin.ListError = listError
+	p.Account.plugin.FellBack = fellBack
+	return p
 }
 
 // PluginAccountForTest is PluginForTest for the plugin's account key

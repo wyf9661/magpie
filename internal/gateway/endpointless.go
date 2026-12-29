@@ -31,7 +31,11 @@ func endpointlessProvider(p *provider.Provider) bool {
 		return false
 	}
 	if p.IsPlugin() {
-		return true
+		// A plugin account may expose its own protocol through the host even
+		// while its model-list hook is temporarily empty. Only a confirmed
+		// listing failure/fallback proves the local endpoint is unavailable;
+		// an empty cached plugin record alone is not enough to discard it.
+		return p.PluginListFailed()
 	}
 	if p.IsVertex() || p.Account != nil {
 		return false

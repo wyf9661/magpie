@@ -87,7 +87,8 @@ func healthEndpointlessPlugin(t *testing.T, model string) {
 	writeHealthFile(t, "plugin-auth.json", map[string]map[string]any{"omni": {"type": "api", "key": "ko"}})
 	writeHealthFile(t, "providers.json", map[string]any{"providers": []map[string]any{{"id": "omni", "models": []string{model}}}})
 	plugin.UseCached([]plugin.Provider{{ID: "omni", Spec: spec, Name: "Omni",
-		Methods: []plugin.Method{{Type: "api", Label: "API key"}}, Accounts: []plugin.Account{{Key: "omni", Type: "api"}}}})
+		Methods: []plugin.Method{{Type: "api", Label: "API key"}}, Accounts: []plugin.Account{{Key: "omni", Type: "api"}},
+		FellBack: true, ListError: "models list unavailable"}})
 	t.Cleanup(func() { plugin.UseCached(nil) })
 	provider.ForgetAccounts()
 }
@@ -150,9 +151,13 @@ func TestRoutingHealthEndpointlessFilteredAndRejoins(t *testing.T) {
 // filtered, but a Code Assist-only plugin (which does speak Code Assist),
 // a built-in/native account and a provider with any endpoint are not.
 func TestRoutingHealthEndpointlessPredicate(t *testing.T) {
-	empty := provider.PluginForTest("omni", "omni")
-	if !endpointlessProvider(&empty) {
-		t.Fatal("empty-endpoint plugin not endpointless")
+	failed := provider.PluginForTestWithListFailure("omni", "omni", "models list unavailable", true)
+	if !endpointlessProvider(&failed) {
+		t.Fatal("failed empty-endpoint plugin not endpointless")
+	}
+	unlisted := provider.PluginForTest("unlisted", "unlisted")
+	if endpointlessProvider(&unlisted) {
+		t.Fatal("empty plugin without a listing failure wrongly endpointless")
 	}
 	ca := provider.PluginAtForTest("agy", "agy", "https://cloudcode-pa.googleapis.com/v1beta")
 	if endpointlessProvider(&ca) {
@@ -167,8 +172,8 @@ func TestRoutingHealthEndpointlessPredicate(t *testing.T) {
 		t.Fatal("built-in/native signed-in provider wrongly endpointless")
 	}
 	// an endpoint appearing later re-joins it (no provider.off/picks touched)
-	empty.Chat = "http://127.0.0.1:1/v1"
-	if endpointlessProvider(&empty) {
+	failed.Chat = "http://127.0.0.1:1/v1"
+	if endpointlessProvider(&failed) {
 		t.Fatal("recovered plugin still endpointless")
 	}
 }
