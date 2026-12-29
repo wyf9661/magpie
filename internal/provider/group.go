@@ -3137,9 +3137,6 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 	if err := cleanCaps(entries, &g); err != nil {
 		return Group{}, err
 	}
-	if err := cleanTurnHolds(entries, &g); err != nil {
-		return Group{}, err
-	}
 	if err := cleanEffortMaps(entries, &g); err != nil {
 		return Group{}, err
 	}

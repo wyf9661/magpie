@@ -64,5 +64,13 @@ func cleanTurnHolds(entries []Entry, g *Group) error {
 
 // renameTurnHolds follows the same member renames as weights and caps.
 func (g *Group) renameTurnHolds(to func(string) string) {
+	if g.TurnHolds == nil {
+		return
+	}
 	g.TurnHolds = renamedWeights(g.TurnHolds, to)
+	if g.TurnHolds == nil {
+		// Preserve a caller's explicit empty map so SaveGroup can distinguish
+		// "clear the holds" from "the field was omitted".
+		g.TurnHolds = map[string]int{}
+	}
 }
