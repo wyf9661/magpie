@@ -7843,6 +7843,13 @@ classifier) get none. `TestModelSystemAfterTheAgentsPrompt`,
   `magpie group set <id> first-token=<seconds>` (`wait` for `FirstTokenWait`; empty
   follows the default; Web `/api/groups` already carries `firstToken`). Setting
   `first-token=60` on one group leaves the global default (120s) unchanged.
+- A plugin may return the internal `X-Magpie-Turn-Hold: N` header on a successful
+  response. Magpie consumes it only for plugin members and records N future user
+  turns on that member. Under `stays=turn` this keeps a site-specific minimum
+  (for example, Pirten's two-turn requirement) and then returns to normal
+  rotation; it is not `stays=session`. Failed, slow, and canceled turns do not
+  establish or retain the hold. The CLI equivalent for a static policy is
+  `magpie group set <id> hold-turns=<provider/model>=<N>`.
 
 ## Verification
 

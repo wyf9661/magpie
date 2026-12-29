@@ -195,6 +195,10 @@ func maxWaits(cands []candidate, fallback time.Duration) time.Duration {
 // budget is spent, or Off, is left out. ok is false when the rounds are
 // spent, or no member still has budget covering the pause.
 func replan(list []busyTry, round int, waitFrom time.Time, fallback time.Duration) ([]candidate, time.Duration, bool) {
+	return replanFor(list, round, waitFrom, fallback, false)
+}
+
+func replanFor(list []busyTry, round int, waitFrom time.Time, fallback time.Duration, healthGroup bool) ([]candidate, time.Duration, bool) {
 	if len(list) == 0 || round >= replanRounds {
 		return nil, 0, false
 	}
@@ -229,9 +233,10 @@ func replan(list []busyTry, round int, waitFrom time.Time, fallback time.Duratio
 		if at.After(waitFrom.Add(budget)) {
 			continue // this member's budget is spent
 		}
-		if activeFailureResting(&b.c) {
+		if healthGroup && activeFailureResting(&b.c) {
 			// an active failOther 5xx backoff or quota 403 rest isn't
-			// re-asked in a patience round before its rest is out
+			// re-asked in an automatic group's patience round before its rest
+			// is out; hand-written groups retain their existing semantics.
 			continue
 		}
 		alive = append(alive, b)

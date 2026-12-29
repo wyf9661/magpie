@@ -33,6 +33,7 @@ func healthServer(t *testing.T, s *Server) *httptest.Server {
 
 func healthAsk(t *testing.T, gw *httptest.Server, session, body string, hdr ...string) (int, string, http.Header) {
 	t.Helper()
+	body = strings.Replace(body, `"model":"group/g"`, `"model":"group/auto-g"`, 1)
 	req, err := http.NewRequest("POST", gw.URL+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func healthPluginListsOmni(t *testing.T, model string) {
 
 func saveHealthGroup(t *testing.T, id string, patience int, members ...string) {
 	t.Helper()
-	if err := provider.SaveGroup(provider.Group{ID: id, Name: id, Routing: provider.Ordered, Patience: patience, Members: members}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-" + id, Name: id, Routing: provider.Ordered, Patience: patience, Members: members}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -528,7 +529,7 @@ func TestRoutingHealthLong499ReleasesAffinityAndSignalsSlow(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -621,7 +622,7 @@ func TestRoutingHealthLong499KeepsStrictAffinity(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, Affinity: provider.AffinityStrict, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, Affinity: provider.AffinityStrict, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -701,7 +702,7 @@ func TestRoutingHealthEarly499NotPunished(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 5, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 5, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -928,7 +929,7 @@ func TestRoutingHealthHealthyTurnAffinityAndSSE(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 60, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 60, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -944,6 +945,48 @@ func TestRoutingHealthHealthyTurnAffinityAndSSE(t *testing.T) {
 	code, out, _ = healthAsk(t, gw, "sess-stream", body, "Accept", "text/event-stream")
 	if code != 200 || !strings.Contains(out, "你好") || a.Load() != 2 || b.Load() != 0 {
 		t.Fatalf("second turn not sticky: %d %s a=%d b=%d", code, out, a.Load(), b.Load())
+	}
+}
+
+// A member-scoped two-turn hold keeps a special provider for its required
+// second user turn, then returns control to the normal rotating router. The
+// group itself remains Stays: Turn, so later turns can switch providers.
+func TestRoutingHealthMemberTurnHoldExpires(t *testing.T) {
+	fresh(t)
+	resetSessionAvoidForHealth()
+	var a, b atomic.Int32
+	mk := func(name string, count *atomic.Int32) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			count.Add(1)
+			healthJSONChat(w, name)
+		}))
+	}
+	au, bu := mk("a", &a), mk("b", &b)
+	t.Cleanup(au.Close)
+	t.Cleanup(bu.Close)
+	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
+	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
+	if err := provider.SaveGroup(provider.Group{
+		ID: "auto-g", Name: "g", Routing: provider.Rotate, Affinity: provider.AffinityTurn,
+		TurnHolds: map[string]int{"pa/m": 2}, Members: []string{"pa/m", "pb/m"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	gw := healthServer(t, s)
+	turns := []string{
+		`{"model":"group/g","messages":[{"role":"user","content":"one"}]}`,
+		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}`,
+		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"}]}`,
+	}
+	for i, body := range turns {
+		if code, out, _ := healthAsk(t, gw, "member-hold", body); code != 200 || out == "" {
+			t.Fatalf("turn %d: %d %s", i+1, code, out)
+		}
+	}
+	if a.Load() != 2 || b.Load() != 1 {
+		t.Fatalf("member hold did not expire after the second user turn: pa=%d pb=%d", a.Load(), b.Load())
 	}
 }
 

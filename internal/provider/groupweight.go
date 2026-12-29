@@ -41,6 +41,7 @@ func (g *Group) renameWeights(to func(string) string) {
 		g.BehindAt[m] = at
 	}
 	g.Weights, g.WeightTenths = splitWeights(renamedWeights(joinWeights(g.Weights, g.WeightTenths), to))
+	g.renameTurnHolds(to)
 }
 
 // renamedWeights is weights with each member as to spells it now, those

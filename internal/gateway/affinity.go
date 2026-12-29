@@ -156,7 +156,8 @@ type Affinity struct {
 	// everything else, and one not on its credits leads: lastBehind),
 	// "busy" (its plugin says the model is busier than settings.BusyLoad
 	// and one that isn't leads, at a new turn: busyBehind),
-	// "strict" (Stays: Strict, kept whatever it is), "lead" (put with the
+	// "strict" (Stays: Strict, kept whatever it is), "member-turn" (a
+	// member-scoped bounded hold under Stays: Turn), "lead" (put with the
 	// key or account its session's main conversation is on: withSession),
 	// "probe" (a group or keys routed Speed first gave its turn to one not
 	// measured lately, at a new turn: probeLead), "measured" (that probe
@@ -203,7 +204,11 @@ type stick struct {
 	model  string // the model it answered as: a group may have several on one account
 	effort string // the effort the group's member it answered as is fixed at
 	turn   int
-	at     time.Time
+	// turnHold is the number of future user turns still reserved for this
+	// member. It is decremented only when a new user turn is answered, so
+	// tool loops do not consume the site's minimum-turn guarantee.
+	turnHold int
+	at       time.Time
 	// turnFor is how long before at the turn it answered began: the user's
 	// change of who goes first made since then, while the turn ran, waits
 	// for the next one (placed). 0 from a file written before it was kept
@@ -406,6 +411,7 @@ type savedStick struct {
 	Model     string    `json:"model,omitempty"`
 	Effort    string    `json:"effort,omitempty"`
 	Turn      int       `json:"turn,omitempty"`
+	TurnHold  int       `json:"turnHold,omitempty"`
 	At        time.Time `json:"at"`
 	CacheRead int       `json:"cacheRead,omitempty"`
 	// CacheWrite is absent from a file written before it was kept, and
@@ -467,7 +473,7 @@ func stickOf(key string) (stick, bool) {
 		if st, ok := sticks.m[k]; ok && !st.at.Before(v.At) {
 			continue
 		}
-		sticks.m[k] = stick{rest: v.Rest, who: v.Who, model: v.Model, effort: v.Effort, turn: v.Turn, at: v.At, cacheRead: v.CacheRead, cacheWrite: v.CacheWrite,
+		sticks.m[k] = stick{rest: v.Rest, who: v.Who, model: v.Model, effort: v.Effort, turn: v.Turn, turnHold: v.TurnHold, at: v.At, cacheRead: v.CacheRead, cacheWrite: v.CacheWrite,
 			hour: hourCache{tokens: v.CacheHour, at: v.CacheHourAt}, stoodIn: v.StoodIn, pin: v.Pin, probed: v.Probed, turnFor: v.TurnFor, summed: v.Summed, moved: v.Moved, mixed: v.Moved}
 	}
 	// read before the trim: the file's may be the oldest of them all, and
@@ -626,6 +632,10 @@ func appendSavedStick(b []byte, st *stick) ([]byte, error) {
 	if st.turn != 0 {
 		b = append(b, `,"turn":`...)
 		b = strconv.AppendInt(b, int64(st.turn), 10)
+	}
+	if st.turnHold != 0 {
+		b = append(b, `,"turnHold":`...)
+		b = strconv.AppendInt(b, int64(st.turnHold), 10)
 	}
 	b = append(b, `,"at":`...)
 	if b, err = appendJSONTime(b, st.at); err != nil {
@@ -1285,7 +1295,7 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 			m := pl.order[0]
 			a.Main = &m
 		}
-	case pl.order[at].Rest != nil || activeFailureResting(&cs[at]):
+	case pl.order[at].Rest != nil || activeFailureRestingFor(scope, &cs[at]):
 		// before "reserve": a kept account that rests is made a reserve
 		// for it (keepAtOnce), and the conversation it answered, going
 		// to the reserve now, read "reserve", as if the reserve kept it
@@ -1408,6 +1418,11 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 		a.Why = "compaction"
 	case mode == provider.AffinitySession:
 		a.Why = "session"
+	case mode == provider.AffinityTurn && !a.Within && st.turnHold > 0 && a.Turn > st.turn:
+		// A plugin may request a bounded member hold (for example, a site
+		// that requires two valid user turns). Unlike Session affinity this
+		// expires after the recorded number of future turns.
+		a.Why = "member-turn"
 	case a.Within:
 		a.Why = "turn"
 	case rotate && mode == "" && cacheOutlastsTurns(&cs[at].p) && st.cacheRead+st.cacheWrite >= cacheWorth && time.Since(st.at) <= coldAfter(&cs[at].p):
@@ -1436,7 +1451,7 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 		a.Why = "cache"
 	}
 	switch a.Why {
-	case "session", "turn", "cache":
+	case "session", "turn", "cache", "member-turn":
 		a.Kept = true
 		if a.Why != "cache" || probedOrder(cs) {
 			// a new turn kept for its cache is a request Speed first
@@ -1986,7 +2001,22 @@ func answeredStanding(key string, c *candidate, turn int, u Usage, stoodIn, with
 		}
 	}
 	hour = hour.after(u, now)
-	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed,
+	turnHold := 0
+	if c.holdTurns > 0 {
+		if had && st.who == c.who() && st.model == c.model {
+			switch {
+			case within || turn <= st.turn:
+				turnHold = st.turnHold
+			case st.turnHold > 0:
+				turnHold = st.turnHold - 1
+			default:
+				turnHold = c.holdTurns - 1
+			}
+		} else {
+			turnHold = c.holdTurns - 1
+		}
+	}
+	keepStick(key, stick{rest: c.rest, who: c.who(), model: c.model, effort: c.effort, turn: turn, turnHold: turnHold, at: now, cacheRead: cacheRead, cacheWrite: cacheWrite, hour: hour, stoodIn: stoodIn, probed: probed, pin: pinOf(c.p), turnFor: max(now.Sub(asked), 0), summed: summed,
 		moved: had && (st.moved || !c.sameVendor(st.who, st.model)), mixed: had && st.mixed}, now)
 	delete(sticks.opening, key)
 	sticks.Unlock()

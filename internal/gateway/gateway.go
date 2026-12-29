@@ -5613,7 +5613,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			letNoted()
 		}
 	}()
+	pluginHold := new(int)
+	r = r.WithContext(withPluginTurnHold(r.Context(), pluginHold))
 	for i := 0; i < len(cands); i++ {
+		*pluginHold = 0
 		if failedRow != nil {
 			failedRow()
 			failedRow = nil
@@ -5771,7 +5774,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			skipped = append(skipped, c.label()+": overloaded, resting")
 			continue
 		}
-		if i < len(cands)-1 && activeFailureResting(&c) {
+		if i < len(cands)-1 && activeFailureRestingFor(scope, &c) {
 			// active failOther 5xx backoff or definite quota 403 rest: it
 			// must not bypass a still-available alternative (nor be forced
 			// first by affinity); with no alternative left, existing
@@ -8537,7 +8540,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				forbade = withForbidden(forbade, &c, &rest, at, words5xx)
 			}
 			skipped = append(skipped, c.label()+": "+call.Error)
-			if waitsOf(c.patience, patienceFallback) > 0 && !hw.turnedAway && busyFor(&c, hw.code(), hw.errBody()) && !askedInFull(hw.header) && !overSpent && !activeFailureResting(&c) {
+			if waitsOf(c.patience, patienceFallback) > 0 && !hw.turnedAway && busyFor(&c, hw.code(), hw.errBody()) && !askedInFull(hw.header) && !overSpent && !activeFailureRestingFor(scope, &c) {
 				busyNow = noteBusy(busyNow, &c, hw.code(), hw.header)
 				outwaits = outwaits || !codexOwn
 			}
@@ -8595,7 +8598,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			}
-			if waitsOf(c.patience, waits) > 0 && !lastSpent && !askedInFull(hw.header) && !overSpent && !activeFailureResting(&c) && !willBackoffRest(&c, hw.code(), hw.header, hw.errBody()) {
+			if waitsOf(c.patience, waits) > 0 && !lastSpent && !askedInFull(hw.header) && !overSpent && !activeFailureRestingFor(scope, &c) && !willBackoffRestFor(scope, &c, hw.code(), hw.header, hw.errBody()) {
 				// (another magpie's routed answer isn't asked again:
 				// its own patience had its turn, routedThere)
 				busyNow = noteBusy(busyNow, &c, hw.code(), hw.header)
@@ -8606,7 +8609,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			if memberWait == 0 {
 				memberWait = most
 			}
-			if next, wait, ok := replan(busyNow, rounds, waitFrom, waits); ok && !kept.tooQuiet(wait) && !kept.outlives(wait) {
+			if next, wait, ok := replanFor(busyNow, rounds, waitFrom, waits, healthGroupScope(scope)); ok && !kept.tooQuiet(wait) && !kept.outlives(wait) {
 				try.Fail, try.Again = failureOf(&c, hw.code(), hw.errBody()), wait.Milliseconds()
 				if lastSpent && !unsigned {
 					rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
@@ -8947,6 +8950,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				}
 			}
 		} else if call.Status < 400 {
+			if *pluginHold > 0 {
+				c.holdTurns = *pluginHold
+			}
 			servedCandidate(&c, call.Usage.Input+call.Usage.Output+call.Usage.CacheRead+call.Usage.CacheWrite)
 			if c.p.XAI() && anyXAIRefused() {
 				// another of xAI's answers what one refused: the account's
@@ -9607,6 +9613,7 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 			codexEventsOnlyMovedFor(ctx, model, in, res)
 			noteWireModel(ctx, p, res)
 			notePluginShape(p, res)
+			notePluginTurnHold(ctx, p, res)
 			s.network.heardNet() // the network is up (offline.go)
 			// a Remote magpie on a LAN answered (lan_reach.go)
 			noteReach(p, true)

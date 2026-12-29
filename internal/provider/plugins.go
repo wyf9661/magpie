@@ -1173,6 +1173,11 @@ const SignInHeader = "X-Magpie-Sign-In"
 // only; like every X-Magpie- header it never reaches the agent.
 const SentModelHeader = "X-Magpie-Sent-Model"
 
+// TurnHoldHeader lets a plugin request a bounded member-scoped hold after a
+// successful user turn. The gateway consumes it internally and never exposes
+// it to the agent or upstream. It is intentionally not a session affinity.
+const TurnHoldHeader = "X-Magpie-Turn-Hold"
+
 // ShapeRefusedHeader, "1" on an error, is how a plugin says it turned the
 // request away over something it alone can't send on (agy-tui's link to
 // an image, an audio part, a tool that isn't a function, a message longer

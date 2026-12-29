@@ -2,7 +2,10 @@ package gateway
 
 import (
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // activeFailureResting says c is actively resting from a failOther 5xx
@@ -30,6 +33,18 @@ func activeFailureRestingAt(c *candidate, now time.Time) bool {
 
 func activeFailureResting(c *candidate) bool { return activeFailureRestingAt(c, time.Now()) }
 
+// healthGroupScope limits the new active-rest behavior to automatic groups.
+// Hand-written groups, provider fallbacks and subscription retry policies keep
+// their existing patience semantics; route-tuner's auto groups opt in by id.
+func healthGroupScope(scope string) bool {
+	id, ok := strings.CutPrefix(scope, provider.GroupPrefix)
+	return ok && strings.HasPrefix(id, "auto-")
+}
+
+func activeFailureRestingFor(scope string, c *candidate) bool {
+	return healthGroupScope(scope) && activeFailureResting(c)
+}
+
 // willBackoffRest says a failed last candidate's own failure is the plain
 // failOther 5xx backoff rest: it must not be added to busyNow/replan as a
 // busy member to ask over and over inside patience. Overload/demand and
@@ -46,4 +61,8 @@ func willBackoffRest(c *candidate, status int, header http.Header, body []byte) 
 		return false
 	}
 	return true
+}
+
+func willBackoffRestFor(scope string, c *candidate, status int, header http.Header, body []byte) bool {
+	return healthGroupScope(scope) && willBackoffRest(c, status, header, body)
 }

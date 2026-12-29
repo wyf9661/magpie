@@ -251,6 +251,10 @@ type Group struct {
 	Placed   []string `json:"placed,omitempty"`
 	Routing  string   `json:"routing,omitempty"`  // as Provider.Routing, over all the members' keys and accounts; or Manual
 	Affinity string   `json:"affinity,omitempty"` // as Provider.Affinity
+	// TurnHolds gives selected members a bounded number of future user turns
+	// before Stays: Turn routes afresh again. It keeps the hold member-scoped
+	// instead of pinning the whole conversation to one provider.
+	TurnHolds map[string]int `json:"turnHolds,omitempty"`
 	// NoReroute is, under Stays: Strict, that a conversation whose key or
 	// account is gone (switched off, removed, taken out of the group, or,
 	// for a member that pins one account on another magpie by its own
@@ -728,6 +732,7 @@ func cloneGroups(gs []Group) []Group {
 		g.Accounts, g.Seen, g.Keys = slices.Clone(g.Accounts), slices.Clone(g.Seen), slices.Clone(g.Keys)
 		g.Former, g.ClassifierMore = slices.Clone(g.Former), slices.Clone(g.ClassifierMore)
 		g.Weights, g.WeightTenths, g.Caps, g.GroupEfforts = maps.Clone(g.Weights), maps.Clone(g.WeightTenths), maps.Clone(g.Caps), maps.Clone(g.GroupEfforts)
+		g.TurnHolds = maps.Clone(g.TurnHolds)
 		g.BehindAt = maps.Clone(g.BehindAt)
 		g.EffortMaps = renamedEffortMaps(g.EffortMaps, func(m string) string { return m })
 		if g.IntentSure != nil {
@@ -963,6 +968,7 @@ func (g Group) own() Group {
 	g.Weights, g.WeightTenths = maps.Clone(g.Weights), maps.Clone(g.WeightTenths)
 	g.Caps = maps.Clone(g.Caps)
 	g.GroupEfforts = maps.Clone(g.GroupEfforts)
+	g.TurnHolds = maps.Clone(g.TurnHolds)
 	g.EffortMaps = renamedEffortMaps(g.EffortMaps, func(m string) string { return m })
 	g.Rules = slices.Clone(g.Rules)
 	for i, r := range g.Rules {
@@ -3131,6 +3137,9 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 	if err := cleanCaps(entries, &g); err != nil {
 		return Group{}, err
 	}
+	if err := cleanTurnHolds(entries, &g); err != nil {
+		return Group{}, err
+	}
 	if err := cleanEffortMaps(entries, &g); err != nil {
 		return Group{}, err
 	}
@@ -3138,9 +3147,11 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 		return Group{}, err
 	}
 	var was, keysWas, formerWas []string
+	var turnHoldsWas map[string]int
 	var redactWas string
 	if i := slices.IndexFunc(f.Groups, func(x Group) bool { return x.ID == g.ID }); i >= 0 {
 		was, keysWas, formerWas, redactWas = f.Groups[i].Accounts, f.Groups[i].Keys, f.Groups[i].Former, f.Groups[i].Redact
+		turnHoldsWas = f.Groups[i].TurnHolds
 	}
 	switch g.Redact {
 	case "":
@@ -3163,6 +3174,11 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 	if g.Keys == nil && !whole {
 		g.Keys = slices.Clone(keysWas) // a caller that doesn't know of them
 	} else if g.Keys, err = cleanGroupKeys(g.Keys); err != nil {
+		return Group{}, err
+	}
+	if g.TurnHolds == nil && !whole {
+		g.TurnHolds = maps.Clone(turnHoldsWas)
+	} else if err := cleanTurnHolds(entries, &g); err != nil {
 		return Group{}, err
 	}
 	if g.Accounts, err = cleanGroupAccounts(g.Accounts, was); err != nil {

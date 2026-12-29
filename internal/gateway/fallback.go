@@ -119,6 +119,10 @@ type candidate struct {
 	// what a member listed after it stands in for (standsInFor)
 	member string
 	place  int
+	// holdTurns is a member-scoped future-turn hold supplied by the group.
+	// It is populated from a plugin response or Group.TurnHolds and is not
+	// itself a group-wide session affinity.
+	holdTurns int
 	// rerouted is when the user last changed, in the group asked for or
 	// in one of its groups this one is reached through, how it routes or
 	// what it lists ahead of this one (provider.Member.ReroutedAt)
@@ -1133,6 +1137,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				l[i].media, l[i].decides, l[i].size = pl.media, pl.decides, pl.size
 				if len(m.Path) > 0 {
 					l[i].member = m.Path[0]
+					l[i].holdTurns = root.MemberTurnHold(m.Path[0])
 				}
 			}
 		}

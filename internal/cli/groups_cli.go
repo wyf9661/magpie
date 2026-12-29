@@ -31,6 +31,8 @@ const groupUsage = `usage:
                                           first-token=<seconds> (how long a member's streamed reply may take to its
                                           first token before the next is asked: 1 to 600, 60 for one group;
                                           wait waits as long as it takes; empty follows the default for every group),
+                                          hold-turns=<model>=<n>[,<model>=<n>…] (after a member answers, keep that
+                                          member for n future user turns under stays=turn; 1 to 8, empty clears),
                                           context (how long a request agents are told it takes: 272k; smallest
                                           is its smallest model's; empty is its largest model's),
                                           compact (where Codex and Claude Code compact a conversation on it: 200k;
@@ -636,6 +638,29 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 			g.Routing, err = parseRouting(v)
 		case "stays", "stay", "affinity":
 			g.Affinity, err = parseStays(v)
+		case "hold-turns", "turn-holds", "member-turns":
+			if strings.TrimSpace(v) == "" {
+				g.TurnHolds = nil
+			}
+			for _, item := range splitIDs(v, func(item string) bool {
+				at := strings.LastIndex(item, "=")
+				return at > 0 && inGroup(g.Members)(item[:at])
+			}) {
+				at := strings.LastIndex(item, "=")
+				if at < 0 {
+					return fmt.Errorf("hold-turns=<model>=<n>, as hold-turns=%s=2, not %q", item, item)
+				}
+				n, aerr := strconv.Atoi(strings.TrimSpace(item[at+1:]))
+				if aerr != nil || n < 1 || n > provider.MaxMemberTurnHold {
+					return fmt.Errorf("%s: a member turn hold is 1 to %d", item, provider.MaxMemberTurnHold)
+				}
+				m, _ := provider.MemberFast(item[:at])
+				id, perr := pickMember(g.Members, m)
+				if perr != nil {
+					return perr
+				}
+				g.SetMemberTurnHold(id, n)
+			}
 		case "context":
 			// what agents are told the group takes; empty or 0 is its
 			// largest model's again
@@ -876,7 +901,7 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				g.Review, err = pickMember(g.Members, v)
 			}
 		default:
-			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, first-token, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
+			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, first-token, hold-turns, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
 		}
 		if err != nil {
 			return err
@@ -1614,6 +1639,17 @@ func showGroup(g provider.Group) error {
 			ft = "wait"
 		}
 		kv("first-token", ft+muted.Render("  each member's streamed reply may take that long to its first token; empty follows the default for every group"))
+	}
+	if len(g.TurnHolds) > 0 {
+		var holds []string
+		for _, id := range g.Members {
+			if n := g.MemberTurnHold(id); n > 0 {
+				holds = append(holds, fmt.Sprintf("%s=%d", id, n))
+			}
+		}
+		if len(holds) > 0 {
+			kv("hold-turns", strings.Join(holds, ",")+muted.Render("  member-scoped future user turns; stays=turn still releases after the hold"))
+		}
 	}
 	if g.Unlists {
 		kv("listed", "no"+muted.Render("  its models are offered through the group alone; listed=yes lists them too"))
