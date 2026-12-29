@@ -33,7 +33,6 @@ func healthServer(t *testing.T, s *Server) *httptest.Server {
 
 func healthAsk(t *testing.T, gw *httptest.Server, session, body string, hdr ...string) (int, string, http.Header) {
 	t.Helper()
-	body = strings.Replace(body, `"model":"group/g"`, `"model":"group/auto-g"`, 1)
 	req, err := http.NewRequest("POST", gw.URL+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +105,13 @@ func healthPluginListsOmni(t *testing.T, model string) {
 }
 
 func saveHealthGroup(t *testing.T, id string, patience int, members ...string) {
+	t.Helper()
+	if err := provider.SaveGroup(provider.Group{ID: id, Name: id, Routing: provider.Ordered, Patience: patience, Members: members}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func saveHealthAutoGroup(t *testing.T, id string, patience int, members ...string) {
 	t.Helper()
 	if err := provider.SaveGroup(provider.Group{ID: "auto-" + id, Name: id, Routing: provider.Ordered, Patience: patience, Members: members}); err != nil {
 		t.Fatal(err)
@@ -229,11 +235,11 @@ func TestRoutingHealthFailOther5xxNoPatienceLoop(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	saveHealthGroup(t, "g", 3, "pa/m", "pb/m")
+	saveHealthAutoGroup(t, "g", 3, "pa/m", "pb/m")
 	s := New()
 	gw := healthServer(t, s)
 	start := time.Now()
-	code, _, _ := healthAsk(t, gw, "s1", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+	code, _, _ := healthAsk(t, gw, "s1", `{"model":"group/auto-g","messages":[{"role":"user","content":"hi"}]}`)
 	elapsed := time.Since(start)
 	if code < 500 {
 		t.Fatalf("status %d, want failure", code)
@@ -284,10 +290,10 @@ func TestRoutingHealthAffinityDoesNotForceRestingMemberFirst(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	saveHealthGroup(t, "g", provider.PatienceOff, "pa/m", "pb/m")
+	saveHealthAutoGroup(t, "g", provider.PatienceOff, "pa/m", "pb/m")
 	s := New()
 	gw := healthServer(t, s)
-	body := `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`
+	body := `{"model":"group/auto-g","messages":[{"role":"user","content":"hi"}]}`
 	if code, out, _ := healthAsk(t, gw, "s1", body); code != 200 || !strings.Contains(out, `"a"`) {
 		t.Fatalf("s1 first: %d %s", code, out)
 	}
@@ -529,7 +535,7 @@ func TestRoutingHealthLong499ReleasesAffinityAndSignalsSlow(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -622,7 +628,7 @@ func TestRoutingHealthLong499KeepsStrictAffinity(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, Affinity: provider.AffinityStrict, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, Affinity: provider.AffinityStrict, FirstToken: 1, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -702,7 +708,7 @@ func TestRoutingHealthEarly499NotPunished(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 5, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 5, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -929,7 +935,7 @@ func TestRoutingHealthHealthyTurnAffinityAndSSE(t *testing.T) {
 	t.Cleanup(bu.Close)
 	saveHealthProvider(t, provider.Provider{ID: "pa", Name: "PA", Key: "ka", Models: []string{"m"}, Chat: au.URL + "/v1"})
 	saveHealthProvider(t, provider.Provider{ID: "pb", Name: "PB", Key: "kb", Models: []string{"m"}, Chat: bu.URL + "/v1"})
-	if err := provider.SaveGroup(provider.Group{ID: "auto-g", Name: "g", Routing: provider.Ordered, FirstToken: 60, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
+	if err := provider.SaveGroup(provider.Group{ID: "g", Name: "g", Routing: provider.Ordered, FirstToken: 60, Patience: provider.PatienceOff, Members: []string{"pa/m", "pb/m"}}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -976,11 +982,11 @@ func TestRoutingHealthMemberTurnHoldExpires(t *testing.T) {
 	s := New()
 	gw := healthServer(t, s)
 	turns := []string{
-		`{"model":"group/g","messages":[{"role":"user","content":"one"}]}`,
-		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}`,
-		`{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"}]}`,
+		`{"model":"group/auto-g","messages":[{"role":"user","content":"one"}]}`,
+		`{"model":"group/auto-g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}`,
+		`{"model":"group/auto-g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"}]}`,
 	}
-	turns = append(turns, `{"model":"group/g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"},{"role":"assistant","content":"c"},{"role":"user","content":"four"}]}`)
+	turns = append(turns, `{"model":"group/auto-g","messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"},{"role":"assistant","content":"b"},{"role":"user","content":"three"},{"role":"assistant","content":"c"},{"role":"user","content":"four"}]}`)
 	for i, body := range turns {
 		if code, out, _ := healthAsk(t, gw, "member-hold", body); code != 200 || out == "" {
 			t.Fatalf("turn %d: %d %s", i+1, code, out)

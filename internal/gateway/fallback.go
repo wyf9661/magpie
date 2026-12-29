@@ -1137,7 +1137,11 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				l[i].media, l[i].decides, l[i].size = pl.media, pl.decides, pl.size
 				if len(m.Path) > 0 {
 					l[i].member = m.Path[0]
-					l[i].holdTurns = root.MemberTurnHold(m.Path[0])
+					hold := root.MemberTurnHold(m.Path[0])
+					if depth < len(m.Path) {
+						hold = max(hold, g.MemberTurnHold(m.Path[depth]))
+					}
+					l[i].holdTurns = hold
 				}
 			}
 		}
