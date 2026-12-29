@@ -666,6 +666,13 @@ type Try struct {
 	// client didn't, so it has no Net and the Routing page says why
 	// (sentBy)
 	SentBy string `json:"sentBy,omitempty"`
+	// Sent: proven at the exact send boundary (native httptrace WroteRequest
+	// or the plugin's own fetch dispatch), never merely candidate selection.
+	Sent bool `json:"sent,omitempty"`
+	// SlowCanceled: the agent canceled after Sent and the group's first-token
+	// threshold with no first content; an auxiliary slow signal for routing,
+	// not a retry of the canceled request. Tuners read sent && slowCanceled.
+	SlowCanceled bool `json:"slowCanceled,omitempty"`
 	// Entry: how Claude Code ran a Claude subscription's request, "tui" for
 	// its interactive mode or "print" for claude -p, whose cost to the
 	// plan differs; EntryWhy is claudePrint's code for why it was -p

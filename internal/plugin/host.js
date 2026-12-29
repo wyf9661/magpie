@@ -5267,6 +5267,10 @@ async function fetchAs(id, record, key, params) {
     // the fetch is owned since its message was read: an abort that came while
     // this setup was awaiting must not let the upstream start
     checkFetch(record)
+    // the exact dispatch boundary: a native Try.Sent is set from this event,
+    // never from the candidate merely being chosen. Fire and forget: stdout
+    // backpressure must not hold the fetch's dispatch.
+    sendForFetch(record, { id, event: "sent" }).catch(() => {})
     const res = await f(url, {
       method: method ?? "POST",
       headers: h,

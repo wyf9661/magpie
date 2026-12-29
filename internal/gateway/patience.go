@@ -229,6 +229,11 @@ func replan(list []busyTry, round int, waitFrom time.Time, fallback time.Duratio
 		if at.After(waitFrom.Add(budget)) {
 			continue // this member's budget is spent
 		}
+		if activeFailureResting(&b.c) {
+			// an active failOther 5xx backoff or quota 403 rest isn't
+			// re-asked in a patience round before its rest is out
+			continue
+		}
 		alive = append(alive, b)
 	}
 	if len(alive) == 0 {

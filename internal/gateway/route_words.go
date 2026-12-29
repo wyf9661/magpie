@@ -5,6 +5,7 @@ package gateway
 var failWords = map[string]string{
 	"credit": "out of credit", "quota": "allowance used up", "rate": "rate limited", "auth": "sign-in or key refused",
 	"other": "failed", "canceled": "the agent canceled it", "overloaded": "the vendor is overloaded", "unreached": "couldn't be reached",
+	"session_limit": "this conversation reached its limit; start a new one", "no_endpoint": "has no endpoint configured",
 	"offline": "this computer is offline", "proxy": "the proxy failed", "overflow": "too long for the model", "slow": "too slow to start",
 	"restricted": "the account is restricted", "suspended": "the key is suspended", "cut": "the reply was cut off", "refused": "the vendor refused the request",
 	"local_capacity": "all its slots were taken", "plugin_runtime": "the Bun its plugin runs on is not ready", "plugin_unsafe": "its plugin has to be updated first", "effort": "refused the effort", "shape": "refused the request's form",

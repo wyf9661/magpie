@@ -1285,11 +1285,13 @@ func affineAt(key, scope, mode string, rotate, spread, inOrder, hoursOver bool, 
 			m := pl.order[0]
 			a.Main = &m
 		}
-	case pl.order[at].Rest != nil:
+	case pl.order[at].Rest != nil || activeFailureResting(&cs[at]):
 		// before "reserve": a kept account that rests is made a reserve
 		// for it (keepAtOnce), and the conversation it answered, going
 		// to the reserve now, read "reserve", as if the reserve kept it
-		// (NiroD721 on X)
+		// (NiroD721 on X). Affinity doesn't force first a member actively
+		// resting from a failOther 5xx backoff or definite quota 403 either:
+		// a rest taken since planning is seen here too.
 		a.Why = "resting"
 	case at < len(pl.order) && pl.order[at].Reserve > 0:
 		// held back, its provider's accounts at once taken by those

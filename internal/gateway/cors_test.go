@@ -166,7 +166,7 @@ func TestCORSKeyThroughTheServer(t *testing.T) {
 		if w.Code != want || w.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
 			t.Errorf("key %q: %d %v %s", key, w.Code, w.Header(), w.Body)
 		}
-		if key != "" && (w.Header().Get(SessionHeader) != "browser-chat" || w.Header().Get("Access-Control-Expose-Headers") != SessionHeader) {
+		if key != "" && (w.Header().Get(SessionHeader) != "browser-chat" || w.Header().Get("Access-Control-Expose-Headers") != SessionHeader+", "+NewSessionHeader) {
 			t.Error("browser client cannot read the session its conversation is recorded under")
 		}
 	}

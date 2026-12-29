@@ -148,7 +148,7 @@ async function main() {
     assert.ok(chunks.every(msg => msg.id === 1), 'every frame is the fetch\'s')
     assert.equal(chunks.length, 4, 'a chunk over 64 KB goes in two frames')
     assert.deepEqual(Buffer.concat(chunks.map(msg => Buffer.from(msg.data, 'base64'))), Buffer.concat(parts))
-    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['head', 'chunk', 'chunk', 'chunk', 'chunk', 'result'])
+    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['sent', 'head', 'chunk', 'chunk', 'chunk', 'chunk', 'result'])
     assert.equal(stringified, 0, 'chunk frames are joined, not stringified')
     assert.equal(copies, 0, 'chunks are viewed, not copied')
   } else if (name === 'split-chunk') {
@@ -177,14 +177,14 @@ async function main() {
       if (name === 'blocked-head-cancel-error') throw Error('body cancellation failed')
     } })
     fetchOne()
-    await until(() => queued() === 1 && run('outq[0].line.includes("head")'), 'head queued behind blocked stdout')
+    await until(() => run('outq.some(item => item.line.includes("head"))'), 'head queued behind blocked stdout')
     abortOne()
     await until(idle, 'cancelled blocked head cleans registries')
     console.log(JSON.stringify({ idle: idle(), queued: queued(), bodyCancelCalls, bodyLocked: context.reply.body.locked }))
     assert.equal(bodyCancelCalls, 1, 'acquired body cancelled before iteration')
     assert.equal(queued(), 0, 'cancelled head removed')
     assert.equal(context.reply.body.locked, false)
-    assert.equal(lines.length, 1, 'body cancellation emits no duplicate error')
+    assert.equal(lines.filter(msg => msg.event !== 'sent').length, 1, 'body cancellation emits no duplicate error')
   } else if (name === 'ready-wait') {
     blockOn = 'all'
     let readyReactions = 0
@@ -243,7 +243,7 @@ async function main() {
       assert.equal(lines.length, 1)
       assert.equal(lines[0].error.message, 'init failed')
     } else {
-      assert.deepEqual(lines.map(msg => msg.event || 'result'), ['head', 'result'])
+      assert.deepEqual(lines.map(msg => msg.event || 'result'), ['sent', 'head', 'result'])
     }
   } else if (name === 'mid-setup') {
     for (const stage of ['options', 'info']) {
@@ -277,7 +277,7 @@ async function main() {
       await until(idle, 'healthy fetch after cancelled setup')
       assert.equal(vendorCalls, 1)
     }
-    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['head', 'result', 'head', 'result'])
+    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['sent', 'head', 'result', 'sent', 'head', 'result'])
   } else if (name === 'local-error') {
     context.options = async () => {
       run('inflight.get(1).controller.abort()')
@@ -319,9 +319,9 @@ async function main() {
     context.reply.body = (async function* () { yield Buffer.from('complete reply') })()
     fetchOne()
     await until(idle, 'normal reply settles')
-    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['head', 'chunk', 'result'])
-    assert.equal(Buffer.from(lines[1].data, 'base64').toString(), 'complete reply')
-    assert.equal(lines[2].result, null)
+    assert.deepEqual(lines.map(msg => msg.event || 'result'), ['sent', 'head', 'chunk', 'result'])
+    assert.equal(Buffer.from(lines[2].data, 'base64').toString(), 'complete reply')
+    assert.equal(lines[3].result, null)
   } else {
     throw Error('unknown test case')
   }

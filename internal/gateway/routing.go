@@ -1026,6 +1026,9 @@ func failureWords(status int, raw, body []byte) string {
 	if why := pluginHostFail(status, raw); why != "" {
 		return why
 	}
+	if endpointlessSaid(raw, body) {
+		return failNoEndpoint
+	}
 	if status == http.StatusBadGateway && (proxyDown.Match(raw) || recordWords.Match(raw) || bodyHas(raw, closedUnsentWords) || bodyHas(raw, stalledWords) || bodyHas(raw, egress.HeldWords) || bodyHas(raw, visitorHeldWords)) {
 		// the proxy didn't take the connection, the network closed each new
 		// one before the request was sent (errClosedUnsent), or a box
@@ -1049,6 +1052,10 @@ func failureWords(status int, raw, body []byte) string {
 		// the bridge's 500 with ~590KB of the session echoed in it read as
 		// out of credit on the Routing page (_iryssss on X, v0.1.6858)
 		return failOther
+	case sessionLimitRefused(status, body):
+		// the conversation's own model-turn/context limit: not a plan's
+		// quota, and only this session avoids the candidate
+		return failSession
 	case bodyHas(body, claudeTUIErrLead):
 		// magpie's own error for Claude Code's interactive mode refusing
 		// or failing to start: its quoted TUI screen can mention a usage
@@ -2538,6 +2545,16 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 		// request is asked again, and no rest and no failure counted (#2873)
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
+	if why == failNoEndpoint || endpointlessSaid(body, body) {
+		// magpie's own local "has no endpoint configured": nothing reached
+		// a vendor and no account is at fault; no rest
+		return Rest{Why: failNoEndpoint, Status: status, By: "off", Until: now}
+	}
+	if why == failSession || sessionLimitRefused(status, body) {
+		// the conversation's own turn/context limit: only this session
+		// avoids the candidate (session_avoid.go), never a quota rest
+		return Rest{Why: failSession, Status: status, By: "off", Until: now}
+	}
 	if c.off {
 		// an account or key turned off, pinned (pinOff): routing leaves it
 		// out as it is, and a rest would stand over it once it is on
@@ -3553,10 +3570,9 @@ func remoteModelRest(c *candidate, why string, header http.Header) bool {
 // is, so one request's tries don't stretch it. A provider set never to
 // rest after a failure that says nothing of why (RestCapOff) isn't
 // rested, nor its slow starts counted.
-func restSlow(c *candidate, now time.Time) (Rest, bool) {
-	if c.p.NoFailRest() || c.off {
-		return Rest{}, false
-	}
+// slowStep counts one slow start against model id on c's account or key,
+// for restSlow and the long-499 auxiliary signal (noteSlowCancel).
+func slowStep(c *candidate, now time.Time) int {
 	id := c.restID()
 	prev, resting := restOf(id)
 	routed.Lock()
@@ -3570,14 +3586,34 @@ func restSlow(c *candidate, now time.Time) (Rest, bool) {
 	run.at = now
 	routed.slow[id] = run
 	routed.Unlock()
-	if run.n < slowRests {
+	return run.n
+}
+
+// noteSlowCancel counts a long canceled start (499 after the group's
+// first-token threshold, with the request proven sent and no first
+// content) as an auxiliary slow signal, without resting or retrying the
+// canceled context. Ordinary early user cancels never reach here.
+func noteSlowCancel(c *candidate, now time.Time) {
+	if c == nil || c.p.NoFailRest() || c.off {
+		return
+	}
+	slowStep(c, now)
+}
+
+func restSlow(c *candidate, now time.Time) (Rest, bool) {
+	if c.p.NoFailRest() || c.off {
 		return Rest{}, false
 	}
-	d, by := min(fallbackCooldown<<min(run.n-slowRests, 10), c.p.RestCapOr(longestRetry)), "cooldown"
-	if run.n > slowRests {
+	id := c.restID()
+	runN := slowStep(c, now)
+	if runN < slowRests {
+		return Rest{}, false
+	}
+	d, by := min(fallbackCooldown<<min(runN-slowRests, 10), c.p.RestCapOr(longestRetry)), "cooldown"
+	if runN > slowRests {
 		by = "backoff"
 	}
-	r := Rest{Why: failSlow, Status: http.StatusGatewayTimeout, Until: onWall(now.Add(d)), By: by, Failures: run.n, Key: id, Model: c.model}
+	r := Rest{Why: failSlow, Status: http.StatusGatewayTimeout, Until: onWall(now.Add(d)), By: by, Failures: runN, Key: id, Model: c.model}
 	if a := c.p.Account; a != nil {
 		r.agent, r.user = a.UsageAgent(), a.User
 	}

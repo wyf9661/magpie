@@ -222,7 +222,7 @@ func readOnce(t *testing.T, what string, h http.Header, origin string) {
 	if got := h.Values("Access-Control-Allow-Origin"); !slices.Equal(got, []string{origin}) {
 		t.Errorf("%s: Access-Control-Allow-Origin %q, want %s once", what, got, origin)
 	}
-	if got := h.Values("Access-Control-Expose-Headers"); !slices.Equal(got, []string{SessionHeader}) {
+	if got := h.Values("Access-Control-Expose-Headers"); !slices.Equal(got, []string{SessionHeader + ", " + NewSessionHeader}) {
 		t.Errorf("%s: Access-Control-Expose-Headers %q", what, got)
 	}
 	n := 0

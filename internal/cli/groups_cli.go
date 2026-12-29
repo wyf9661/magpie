@@ -28,6 +28,9 @@ const groupUsage = `usage:
                                           note='for the work key'; empty clears it),
                                           models (the whole list, in order, patterns too),
                                           models+=<m>[,m2…] (append), models-=<m>[,m2…] (drop), routing, stays,
+                                          first-token=<seconds> (how long a member's streamed reply may take to its
+                                          first token before the next is asked: 1 to 600, 60 for one group;
+                                          wait waits as long as it takes; empty follows the default for every group),
                                           context (how long a request agents are told it takes: 272k; smallest
                                           is its smallest model's; empty is its largest model's),
                                           compact (where Codex and Claude Code compact a conversation on it: 200k;
@@ -725,6 +728,24 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 			default:
 				err = fmt.Errorf("classify-image=yes (the classifier shown the message's first image, made small, when it takes images) or classify-image=no, not %q", v)
 			}
+		case "first-token", "firsttoken", "first_token":
+			// how long a member's streamed reply may take to its first
+			// token before the next is asked (Group.FirstToken)
+			v = strings.TrimSpace(v)
+			if v == "" {
+				g.FirstToken = 0
+				break
+			}
+			if strings.EqualFold(v, "wait") || v == "-1" {
+				g.FirstToken = provider.FirstTokenWait
+				break
+			}
+			n, aerr := strconv.Atoi(v)
+			if aerr != nil || n < 0 || n > provider.FirstTokenLongest {
+				err = fmt.Errorf("first-token=<seconds> (0 follows the default for every group, 1 to %d; wait waits as long as it takes), not %q", provider.FirstTokenLongest, v)
+				break
+			}
+			g.FirstToken = n
 		case "wait-full", "waitfull":
 			// a member only at its requests at once keeps the request
 			// waiting for it, within its queue (Goodwu on Discord)
@@ -855,7 +876,7 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				g.Review, err = pickMember(g.Members, v)
 			}
 		default:
-			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
+			return fmt.Errorf("unknown field %q (fields: name, note, models, models+, models-, routing, pick, review, stays, first-token, context, levels, family, effort, classifier, intent-sure, classify-prompt, classify-image, wait-full, fast, ultra, speed, standard, rule-only, weight, cap, listed; magpie group help)", k)
 		}
 		if err != nil {
 			return err
@@ -1586,6 +1607,13 @@ func showGroup(g provider.Group) error {
 	}
 	if g.Review != "" {
 		kv("review", g.Review+muted.Render("  checks the others' final answers; review=none turns it off"))
+	}
+	if g.FirstToken != 0 {
+		ft := fmt.Sprintf("%ds", g.FirstToken)
+		if g.FirstToken == provider.FirstTokenWait {
+			ft = "wait"
+		}
+		kv("first-token", ft+muted.Render("  each member's streamed reply may take that long to its first token; empty follows the default for every group"))
 	}
 	if g.Unlists {
 		kv("listed", "no"+muted.Render("  its models are offered through the group alone; listed=yes lists them too"))

@@ -2683,14 +2683,18 @@ var unservedWords = provider.ModelUnserved
 // and its other models are asked as before. A refusal that also says
 // quota, credit or a rate limit is about the account, and rests it.
 func modelRefused(status int, body []byte) bool {
+	body = wordsOf(body)
+	paused := modelPausedWords.Match(body) && !quotaWords.Match(body) && !refusedWords.Match(body) && !zdrRefused(status, body) && !retentionRefused(status, body)
 	if status >= 500 {
 		// a relay pooling accounts says why each refused it in the last
 		// one's words (poolLastError): when those are the model's, the
 		// model is what the relay can't serve, not the key
-		if m := poolLastError.FindSubmatch(wordsOf(body)); m != nil {
+		if m := poolLastError.FindSubmatch(body); m != nil {
 			return modelRefused(http.StatusNotFound, m[1])
 		}
-		return false
+		// a vendor saying the model itself is paused/suspended/not
+		// provided is the model's rest, not the whole account's
+		return paused
 	}
 	if modelRetired(status, body) {
 		return true
@@ -2701,9 +2705,13 @@ func modelRefused(status int, body []byte) bool {
 		return false
 	}
 	// the words are matched decoded, too (#1669)
-	body = wordsOf(body)
-	return unservedWords.Match(body) && !quotaWords.Match(body) && !refusedWords.Match(body) && !zdrRefused(status, body) && !retentionRefused(status, body)
+	return (unservedWords.Match(body) || paused) && !quotaWords.Match(body) && !refusedWords.Match(body) && !zdrRefused(status, body) && !retentionRefused(status, body)
 }
+
+// modelPausedWords are how a vendor says the model itself is paused, put
+// aside or not provided (not the service being busy): the model alone
+// rests on that provider/account, its other models still answer.
+var modelPausedWords = lazyre.New(`(?i)\bmodel\b[^.\n]{0,80}\b(?:is |has been |was )?(?:paused|suspended|not (?:currently )?provided|provisioned|taken offline)\b|model_(?:paused|suspended|not_provided)|模型[^。\n]{0,16}(?:已)?(?:暂停|未提供|停用|停止服务|下架)`)
 
 // poolLastError is a relay that pools accounts (CLIProxyAPI) answering,
 // once every account it has for the model refused, its 503
@@ -3661,6 +3669,10 @@ func passing(status int, header http.Header, body []byte, again int) (time.Durat
 	case bodyArrivalTimeout(status, body):
 		return wait, again < lastRetries
 	case busyStatus(status):
+		if failure(status, body) == failNoEndpoint || endpointlessSaid(body, body) {
+			// magpie's own local endpointless error isn't the vendor busy
+			return 0, false
+		}
 		if _, refused := policyRefusal(body); refused {
 			// a safety/safeguards refusal carried as a 502 (Claude Code's
 			// api_error_status 0 or an older remote magpie, #10216) is about

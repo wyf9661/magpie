@@ -170,6 +170,9 @@ type call struct {
 	// headed is whether the reply's head has been queued: a second one is a
 	// broken child, not another free line.
 	headed bool
+	// sentSeen is the plugin's one "sent" event: its fetch was dispatched.
+	sentSeen bool
+	onSent   func()
 
 	// h and id are how the call is given up: the child is told to stop its
 	// fetch only while the call is still the host's.
@@ -274,6 +277,19 @@ func (c *call) push(m message) bool {
 	}
 	cost := 0
 	switch m.Event {
+	case "sent":
+		// the plugin's fetch was dispatched: free, once, and never queued
+		// for a reader; the host's callback says a try reached this seam
+		if c.sentSeen {
+			return c.rejectFrameLocked()
+		}
+		c.sentSeen = true
+		if c.onSent != nil {
+			c.onSent()
+		}
+		c.mu.Unlock()
+		c.h.mu.Unlock()
+		return true
 	case "head":
 		// exactly one head, and it is free: a repeat would be an unbounded
 		// run of zero-cost lines. Its headers are capped by magpie's own
@@ -3204,6 +3220,9 @@ func Fetch(ctx context.Context, r FetchRequest) (*http.Response, error) {
 		return nil, err
 	}
 	c.watchCtx(ctx)
+	c.mu.Lock()
+	c.onSent = sentOf(ctx)
+	c.mu.Unlock()
 	err = h.enqueueLine(ctx, line, c, callSending)
 	if err != nil {
 		c.settle(err)

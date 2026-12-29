@@ -117,7 +117,7 @@ func corsAnswered(w http.ResponseWriter, r *http.Request) bool {
 	}
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", origin)
-	h.Set("Access-Control-Expose-Headers", SessionHeader)
+	h.Set("Access-Control-Expose-Headers", SessionHeader+", "+NewSessionHeader)
 	if !slices.Contains(h.Values("Vary"), "Origin") {
 		h.Add("Vary", "Origin")
 	}

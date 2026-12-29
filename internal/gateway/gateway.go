@@ -5266,6 +5266,28 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	reorder := !aff.Kept && aff.Why != "strict" && pin == "" && leadAccount == "" && checkpoint == nil && !leastHeldIt
 	cands, pl, unburst := burstSpread(poolRouting, poolGroup, hit != nil && hit.Use != "", reorder, cands, pl)
 	defer unburst()
+	// A session that a provider refused for its own turn/context limit
+	// doesn't ask that provider/account/key again (main list, strictLeft,
+	// held, capped, unlisted and small fallback all covered), unless this
+	// is a compaction summary ask (inCompaction), which is let through.
+	sessionBlocked := false
+	if !inCompaction(r.Context()) {
+		var dropped bool
+		cands, pl.order, dropped = dropSessionAvoided(affinity, cands, pl.order)
+		sessionBlocked = dropped
+		strictLeft, _, _ = dropSessionAvoided(affinity, strictLeft, nil)
+		pl.held, _, _ = dropSessionAvoided(affinity, pl.held, nil)
+		pl.capped, _, _ = dropSessionAvoided(affinity, pl.capped, nil)
+		pl.unlisted, pl.unlistedW, _ = dropSessionAvoided(affinity, pl.unlisted, pl.unlistedW)
+		small, smallW, _ = dropSessionAvoided(affinity, small, smallW)
+		pl.left, _ = dropSessionAvoidedWeighed(affinity, pl.left)
+		if len(cands) == 0 && sessionBlocked {
+			call.Status, call.Error = http.StatusBadRequest, newSessionRequiredMsg
+			writeNewSessionRequired(w, from, newSessionRequiredMsg)
+			turnedAway()
+			return
+		}
+	}
 	// of those resting, only the one back soonest is asked (#1799); the
 	// whole list still finds a Codex account to spend a reset on
 	all := cands
@@ -5609,6 +5631,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			convoLeave = nil
 		}
 		c := cands[i]
+		// locally known to have every endpoint empty (a plugin whose models
+		// and URLs are gone, a key provider with no URL): never ask it while
+		// another candidate is left, and never count it busy or rest it
+		if endpointless(&c) && i < len(cands)-1 {
+			skipped = append(skipped, c.label()+": has no endpoint configured")
+			continue
+		}
 		// a Remote magpie saved at another address since the request read
 		// it is asked there, a retry of it too (le13ure on X), its
 		// overload at the old address forgotten
@@ -5740,6 +5769,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// every request for days, until it was banned). The last one
 			// left is answered from its rest (overloadHeld)
 			skipped = append(skipped, c.label()+": overloaded, resting")
+			continue
+		}
+		if i < len(cands)-1 && activeFailureResting(&c) {
+			// active failOther 5xx backoff or definite quota 403 rest: it
+			// must not bypass a still-available alternative (nor be forced
+			// first by affinity); with no alternative left, existing
+			// single-candidate/probe semantics answer
+			skipped = append(skipped, c.label()+": failed recently, resting")
 			continue
 		}
 		if i < len(cands)-1 && unservedResting(&c) {
@@ -6249,7 +6286,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// when the request that last went out began to (GetConn), and
 		// when its body was written
 		var asking, asked, wrote atomic.Int64
-		var nt netTrace // where the try's time went (TryNet)
+		var pluginSent atomic.Bool // plugin's own fetch dispatch (WithSent)
+		var nt netTrace            // where the try's time went (TryNet)
 		attemptBody := body
 		if from == provider.Responses {
 			// what another sealed, which this one refused earlier in the
@@ -6775,6 +6813,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// step of its way out, for the Routing page to say whose time
 			// a slow turn was (TryNet)
 			ctx = httptrace.WithClientTrace(ctx, nt.hooks(&asking, &asked, &wrote))
+			ctx = plugin.WithSent(ctx, func() { pluginSent.Store(true) })
 			ctx = withBodyPace(ctx, &nt)
 			hw.sending = nt.sending
 			// the headers of its vendor's reply the provider passes on go
@@ -7135,7 +7174,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		ended = time.Now()
 		try := Try{ID: c.rest, Model: c.model, Effort: wentAt, Picked: picked, Fixed: fixed, RuleEffort: ruled, MappedFrom: mappedFrom, Fast: fast, Start: began, Done: true, Status: call.Status, Millis: ended.Sub(began).Milliseconds(), Error: call.Error, Queued: queued,
 			Served: call.Usage.Served, Upstream: call.Usage.Upstream, Counted: call.Usage.Counted, Pin: c.p.ClinePassAsked(c.model), Tier: wentTier, TierServed: call.Usage.Tier, Auto: autoPicked(),
-			Net: nt.timing(began, queued), SentBy: sentBy(c.p)}
+			Net: nt.timing(began, queued), SentBy: sentBy(c.p), Sent: wrote.Load() > 0 || pluginSent.Load()}
 		if c.p.IsRemoteMagpie() {
 			// the member and route the remote magpie named (remote_route.go)
 			try.Remote = hw.remoteOf(c.p)
@@ -7214,6 +7253,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		if r.Context().Err() != nil && !hw.ended {
 			// the agent went away: nobody failed, and nobody else is asked
+			sentProven := wrote.Load() > 0 || pluginSent.Load()
+			try.Sent = sentProven
+			if sentProven && firstToken > 0 && !hw.passing && !hw.slow && hw.first.first == 0 && hw.first.text == 0 &&
+				time.Since(began) >= time.Duration(firstToken)*time.Second {
+				// a long wait canceled before any first content, proven sent:
+				// a slow auxiliary signal; release non-strict affinity only
+				try.SlowCanceled = true
+				noteSlowCancel(&c, time.Now())
+				if aff.Mode != provider.AffinityStrict && aff.Why != "strict" {
+					unanswered(stuck, &c)
+					stays.unanswered(&c, ms)
+				}
+			}
 			call.Status, call.Error = canceled(r.Context())
 			try.Status, try.Error, try.Fail = call.Status, call.Error, failCanceled
 			watched.attempt(call, try, c.p.ID, sent, hw, capture)
@@ -8208,6 +8260,31 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			skipped = append(skipped, c.label()+": "+call.Error)
 			continue
 		}
+		if !hw.passing && !kept.sent && hw.failed() && hw.code() == http.StatusBadRequest && sessionLimitRefused(hw.code(), hw.errBody()) && !inCompaction(r.Context()) {
+			// the conversation reached its own model-turn/context limit:
+			// this session avoids this provider/account/key (not a quota
+			// rest), the current request fails over undelivered, and with no
+			// candidate left it gets the structured new-session answer.
+			noteSessionAvoided(affinity, &c, time.Now())
+			if other == nil {
+				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			try.Fail = failSession
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			skipped = append(skipped, c.label()+": "+call.Error)
+			if last && len(strictLeft) > 0 && hw.mayAskAgain() {
+				cands, strictLeft = append(slices.Clip(cands), strictLeft...), nil
+				last = i == len(cands)-1
+				continue
+			}
+			if !last {
+				continue
+			}
+			w.Header().Set(NewSessionHeader, "required")
+			call.Status, call.Error = http.StatusBadRequest, newSessionRequiredMsg
+			writeErrorSaid(w, from, http.StatusBadRequest, newSessionRequiredMsg, "new_session_required", nil)
+			break
+		}
 		if !last && hw.failed() && (hw.sessionRequired || sessionIDRequired(hw.code(), hw.errBody())) {
 			// Command Code refused the request for lacking a session id (#10934):
 			// another provider in the group may answer, and neither the key nor
@@ -8460,7 +8537,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				forbade = withForbidden(forbade, &c, &rest, at, words5xx)
 			}
 			skipped = append(skipped, c.label()+": "+call.Error)
-			if waitsOf(c.patience, patienceFallback) > 0 && !hw.turnedAway && busyFor(&c, hw.code(), hw.errBody()) && !askedInFull(hw.header) && !overSpent {
+			if waitsOf(c.patience, patienceFallback) > 0 && !hw.turnedAway && busyFor(&c, hw.code(), hw.errBody()) && !askedInFull(hw.header) && !overSpent && !activeFailureResting(&c) {
 				busyNow = noteBusy(busyNow, &c, hw.code(), hw.header)
 				outwaits = outwaits || !codexOwn
 			}
@@ -8518,7 +8595,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			}
-			if waitsOf(c.patience, waits) > 0 && !lastSpent && !askedInFull(hw.header) && !overSpent {
+			if waitsOf(c.patience, waits) > 0 && !lastSpent && !askedInFull(hw.header) && !overSpent && !activeFailureResting(&c) && !willBackoffRest(&c, hw.code(), hw.header, hw.errBody()) {
 				// (another magpie's routed answer isn't asked again:
 				// its own patience had its turn, routedThere)
 				busyNow = noteBusy(busyNow, &c, hw.code(), hw.header)

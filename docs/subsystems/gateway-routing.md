@@ -7806,10 +7806,49 @@ classifier) get none. `TestModelSystemAfterTheAgentsPrompt`,
 `TestModelSystemReachesAPluginsModel` in
 [`model_system_test.go`](../../internal/gateway/model_system_test.go).
 
+## Routing health
+
+- An endpointless provider (a plugin whose models/URLs are gone, a key with no URL)
+  is skipped before a try while another candidate is left; magpie's own local
+  `has no endpoint configured` is neither busy nor rested nor retried in place or
+  through patience, and the provider rejoins by itself when its endpoints return.
+  `endpointlessProvider` in [`endpointless.go`](../../internal/gateway/endpointless.go)
+  is conservative: Code Assist-only plugins, Vertex and signed-in accounts are
+  never filtered.
+- An active `failOther` 5xx backoff rest (502 and other plain 5xx; 503 keeps its
+  transient overload/busy semantics) or definite quota 403 rest does not bypass a
+  still-available alternative, is not forced first by affinity, and is not added
+  to a patience round before its rest ends (`activeFailureResting` in
+  [`active_rest.go`](../../internal/gateway/active_rest.go)); with no alternative
+  left, the existing single-candidate/probe semantics and Retry-After stand.
+- A vendor 400 explicitly naming the conversation's model-turn/context limit
+  (`failSession`, keyed by the stable `candidate.restKey()` and session) makes only
+  that session avoid that provider/account/key for a bounded TTL, never a quota or
+  context rest. Unpicked strictLeft/held/capped/unlisted/small fallback lists are
+  filtered too; `inCompaction` requests pass; with no candidate left the answer is
+  400 with `code: new_session_required` and `X-Magpie-New-Session: required`
+  (exposed over CORS). Daily quota, turns-per-minute, real context overflow,
+  request-shape/policy refusals and unknown 400s stay negative
+  ([`session_avoid.go`](../../internal/gateway/session_avoid.go)).
+- A model explicitly paused/suspended/not provided rests only that model, keeping
+  sibling models of the same key/account (`modelPausedWords` in
+  [`fallback.go`](../../internal/gateway/fallback.go)).
+- A long 499 (proven sent by native `httptrace.WroteRequest` or a plugin's own
+  fetch dispatch, zero first token/content, at or past the group's `FirstToken`)
+  is traced `Try.Sent` + `Try.SlowCanceled`, releases non-strict affinity, feeds
+  the slow auxiliary signal (`noteSlowCancel`), and never retries the canceled
+  context; strict affinity and ordinary early cancels are untouched. The plugin
+  dispatch boundary is host.js's `sent` event (`plugin.WithSent`).
+- `Group.FirstToken` is exposed by the regular CLI as
+  `magpie group set <id> first-token=<seconds>` (`wait` for `FirstTokenWait`; empty
+  follows the default; Web `/api/groups` already carries `firstToken`). Setting
+  `first-token=60` on one group leaves the global default (120s) unchanged.
+
 ## Verification
 
 ```sh
 go test -tags nogui ./internal/gateway -run 'TestGroupAsksOneRestingMemberNotEach|TestLoneRestingMemberStillAsked|TestRetrievalGroupAsksOneRestingMember|TestProbeOne|TestLoop|TestLongReplyThatDoesNotLoop|TestQuiet|TestSilentHeld|TestRotateSpreadsSessions|TestRouting|TestSmartRouting|TestFallback|TestNoFallbackForOtherErrors|TestLastFallbackErrorReachesTheAgent|TestRateLimitedSinksToTheBack|TestTryNow|TestRenewedToldToTheRoutingPage|TestGroupRateLimitedSinks|TestAffinity|TestSeveralKeysOnTakeOverFromEachOther|TestModelNotInPlanRestsTheModelNotTheKey|TestSubscriptionAccountsTakeOver|TestGroup|TestTrace|TestImageTool|TestCodexNoCredits|TestCodexCredits|TestWindowCapsHoldTheAccount|TestAccountCap|TestClaudeGoesOnMessagesWhereTheRelayHasThem|TestAutoRelaysOnTheClientsOwnAPI|TestSearchOfferedStaysOnTheClientsAPI|TestSearchFollowsTheSearchersProxy|TestCodexSearchAnsweredOnResponses|TestAgentEffortOnCursorLocal|TestAzureCompactionWithoutMagpiesReasoning|TestCodexCompact|TestProtection|TestSearchedConversation|TestUnsearchedConversationUnchanged|TestNotAnAPIReply|TestAPIReplyUntouched|TestCodexBackendWebPage|TestSub2APIKeyLimitIsQuota|TestKeysWeighedByTheirWindows|TestGroupWeighsKeyWindows|TestKeyOutOfItsWindowRestsUntilReset|TestKeyPoolErrorDoesNotRestForWindow|TestKeyBackOnceItsWindowIsNotFull|TestRestingKeyReadAgainInAnOrderedGroup|TestClaudeAccountBackOnceItsWindowRenews|TestThinkingStreams|TestHeldThinkingKeepsTheAgentAlive|TestCodexHeardWithinItsIdleTimeout|TestRefusalAfterThinkingFailsOver|TestGeminiEmptyRepliesAskedAgain|TestLocalUnredacted|TestMaskedRequestGoesToTheModelSet|TestCodexSigninTurnGoesToTheModelSet|TestMaskRoute|TestCORS|TestForeignPagesRefused|TestAIStudioThinking|TestGeminiThoughtsThroughLocalProxy|TestGeminiRefusedLevel|TestGeminiThinkingOffAtItsLowest|TestThinkingOff|TestTranslatedEffortLoggedAsSent|TestTranslatedThinkingOffRefused|TestSub2APIThinkingOffRefused|TestRefusesThinkingOff|TestClaudeFiveFiveThinkingOffOnTheWire|TestSamplingAsTheModelTakesIt|TestHaikuFiveFiveSamplingOnTheWire|TestGeminiThoughtsMarkedInExtraContent|TestGeminiThinkingLevelRefused|TestGeminiMinimalRefusedTwiceAtOnce|TestPassthroughGeminiMinimalRefused|TestPassthroughEffortNoneRefused|TestPassthroughMinimalRefusedNoneTaken|TestOtherOffNamed|TestClaudeSignInNotToldItsSignInFailed|TestSignInWriterReleasesA403|TestSignInBetaStaysWithMagpie|TestStructuredOutput|TestResponsesTextKeepsVerbosityBesideFormat|TestRefusedFormatToldInWords|RPM|TestQueued|TestCustomGeminiUpstream|TestWholeNums|TestGrokCalls|TestOnlyGrokCalls|TestGrokModel|TestGrokPluginCalls'
+go test -tags nogui ./internal/gateway -run 'TestRoutingHealth'
 go test -tags nogui ./internal/gateway -run 'TestMemberTooSmallIsNotAsked|TestMemberTooSmallIsTheLastResort|TestClaudeAccountsSpentFallBackToCodex|TestConversationOutgrowingItsMemberMoves|TestRoomyLeavesWhatItCantJudge|TestPayloadTooLarge|TestOverflow|TestContextOverflow|TestRelayInputCap|TestEveryVendorsOverflow'
 go test -tags nogui ./internal/gateway -run 'TestPlain403|TestOrderedKeepsAnAccountAt98|TestPromptRefusalRestsNobody'
 go test -tags nogui ./internal/gateway -run 'TestVertex'
